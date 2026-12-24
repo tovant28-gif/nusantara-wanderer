@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nusantara Wanderer — Jelajah Kampung Terbuka</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#17301c;font-family:system-ui,Segoe UI,Roboto,sans-serif}
+#wrap{position:relative;width:100vw;height:100vh}
+canvas{display:block;width:100%;height:100%}
+</style></head><body><div id="wrap"><canvas id="c"></canvas></div>
+<script>
+'use strict';
+// Nusantara Wanderer — original open-world exploration game.
+// One static file, no network. Walk or ride a motorbike across a big
+// hand-drawn island-village world: map, routes, landmarks, NPCs, quests.
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W=1280,H=480,DPR=1;
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;}
+addEventListener('resize',resize);resize();
+const WORLD={w:3600,h:2600};
+const clamp=(v,a,b)=>v<a?a:v>b?b:v, dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+let seed=20261224; const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+const rr=(a,b)=>a+rnd()*(b-a);
+
+// ---------- world data ----------
+const LANDMARKS=[
+ {id:'pasar', name:'Pasar Pagi', icon:'🧺', x:1650,y:1250, c:'#e76f51'},
+ {id:'pelabuhan', name:'Pelabuhan Nelayan', icon:'⚓', x:2920,y:2050, c:'#277da1'},
+ {id:'mercusuar', name:'Mercusuar Tanjung', icon:'🗼', x:3300,y:2250, c:'#f4a261'},
+ {id:'terjun', name:'Air Terjun Pelangi', icon:'🌈', x:650,y:520, c:'#43aa8b'},
+ {id:'jembatan', name:'Jembatan Bambu', icon:'🌉', x:1180,y:900, c:'#90be6d'},
+ {id:'kopi', name:'Kebun Kopi Lereng', icon:'☕', x:2450,y:650, c:'#9c6644'},
+ {id:'sawah', name:'Sawah Terasering', icon:'🌾', x:520,y:1650, c:'#f9c74f'},
+ {id:'gua', name:'Gua Kristal', icon:'💎', x:3050,y:420, c:'#7b5ea7'},
+ {id:'puncak', name:'Puncak Angin', icon:'🏔️', x:2750,y:300, c:'#577590'},
+];
+const LM={}; LANDMARKS.forEach(l=>LM[l.id]=l);
+// routes (roads / trails) connecting the landmarks
+const ROUTES=[
+ [LM.sawah,LM.pasar],[LM.pasar,LM.jembatan],[LM.jembatan,LM.terjun],
+ [LM.pasar,LM.kopi],[LM.kopi,LM.puncak],[LM.kopi,LM.gua],
+ [LM.pasar,LM.pelabuhan],[LM.pelabuhan,LM.mercusuar],
+ [LM.sawah,{x:1500,y:2050},LM.pelabuhan],[LM.jembatan,{x:1900,y:800},LM.kopi],
+];
+const NPCS=[
+ {name:'Bu Sari', role:'Pedagang Pasar', x:1600,y:1190,c:'#e76f51',say:'Paket rempah ini untuk Pak Darma di pelabuhan, ya!'},
+ {name:'Pak Darma', role:'Nelayan', x:2880,y:1990,c:'#277da1',say:'Angin timur bagus hari ini. Ikan-ikan menunggu!'},
+ {name:'Nek Wulan', role:'Peracik Jamu', x:1720,y:1330,c:'#7b5ea7',say:'Rempah langka bersinar di tempat-tempat sepi...'},
+ {name:'Mas Bimo', role:'Petani Kopi', x:2420,y:700,c:'#9c6644',say:'Kopi lereng kami paling wangi se-kampung!'},
+ {name:'Dewi', role:'Penjaga Mercusuar', x:3260,y:2180,c:'#f4a261',say:'Dari atas mercusuar, seluruh kampung terlihat.'},
+ {name:'Raka', role:'Anak Sungai', x:1150,y:950,c:'#43aa8b',say:'Jembatan bambu ini kubangun bersama ayah!'},
+ {name:'Sinta', role:'Petani Sawah', x:560,y:1600,c:'#f9c74f',say:'Padi menguning, panen sebentar lagi.'},
+ {name:'Pak Haji Umar', role:'Sesepuh Kampung', x:1800,y:1180,c:'#577590',say:'Festival Lentera di Puncak Angin menunggumu.'},
+];
+NPCS.forEach(n=>{n.hx=n.x;n.hy=n.y;n.ph=rnd()*6.28;});
+const HOUSES=[];
+for(let i=0;i<26;i++){const a=rnd()*6.28,d=rr(140,420);
+ HOUSES.push({x:1650+Math.cos(a)*d*1.25,y:1280+Math.sin(a)*d*0.8,w:rr(54,84),c:['#f4a261','#e9c46a','#e76f51','#90be6d','#f1fa8c'][i%5]});}
+HOUSES.push({x:2900,y:2130,w:76,c:'#a8dadc'},{x:3000,y:1980,w:64,c:'#f4a261'},
+ {x:2480,y:760,w:70,c:'#e9c46a'},{x:600,y:1760,w:66,c:'#90be6d'},{x:3300,y:2140,w:52,c:'#ffffff'});
+const TREES=[],ROCKS=[],FLOWERS=[];
+for(let i=0;i<340;i++){const x=rr(60,WORLD.w-60),y=rr(60,WORLD.h-60);
+ if(Math.hypot(x-1650,y-1280)<300)continue; TREES.push({x,y,s:rr(.7,1.5),palm:x>2400&&y>1700});}
+for(let i=0;i<90;i++)ROCKS.push({x:rr(60,WORLD.w-60),y:rr(60,WORLD.h-60),s:rr(.5,1.4)});
+for(let i=0;i<260;i++)FLOWERS.push({x:rr(40,WORLD.w-40),y:rr(40,WORLD.h-40),c:['#ff8fab','#ffd166','#c77dff','#ffffff'][i%4]});
+const LAKE={x:950,y:720,rx:330,ry:190};
+const pickups=[];
+function addPickups(kind,icon,pts){pts.forEach(p=>pickups.push({kind,icon,x:p[0],y:p[1],got:false}));}
+addPickups('rempah','✨',[[650,620],[1180,820],[3050,520],[520,1500],[2450,560]]);
+addPickups('kerang','🐚',[[3100,2320],[2750,2380],[3350,1980]]);
+addPickups('koin','🪙',[[900,1100],[2100,1500],[1900,800],[1400,2100],[2600,1100],[800,2050],[3200,900],[2200,350]]);
+
+// ---------- quests ----------
+const QUESTS=[
+ {title:'Paket untuk Nelayan', desc:'Ambil paket di Bu Sari (Pasar), antar ke Pak Darma (Pelabuhan)', reward:50},
+ {title:'Rempah Langka Nek Wulan', desc:'Kumpulkan 5 rempah bersinar ✨ di penjuru kampung', reward:80},
+ {title:'Penjelajah Landmark', desc:'Kunjungi 4 landmark berbeda (lihat peta: M)', reward:60},
+ {title:'Kopi untuk Mercusuar', desc:'Ambil kopi Mas Bimo di Kebun Kopi, antar ke Dewi di Mercusuar', reward:70},
+ {title:'Kerang Emas Pantai', desc:'Temukan 3 kerang emas 🐚 di pantai selatan', reward:90},
+ {title:'Festival Lentera', desc:'Naik ke Puncak Angin dan nyalakan lentera festival 🏮', reward:150},
+];
+let questIdx=0,questStep=0,coins=20,xp=0,level=1,visited=new Set(['pasar']);
+let counts={rempah:0,kerang:0};
+function objective(){
+ if(questIdx>=QUESTS.length)return null;
+ const q=questIdx;
+ if(q===0)return questStep===0?{x:NPCS[0].x,y:NPCS[0].y,label:'Bu Sari'}:{x:NPCS[1].x,y:NPCS[1].y,label:'Pak Darma'};
+ if(q===1){const p=pickups.find(p=>p.kind==='rempah'&&!p.got);return p?{x:p.x,y:p.y,label:'Rempah ✨'}:null;}
+ if(q===2){const l=LANDMARKS.find(l=>!visited.has(l.id));return l?{x:l.x,y:l.y,label:l.name}:null;}
+ if(q===3)return questStep===0?{x:NPCS[3].x,y:NPCS[3].y,label:'Mas Bimo'}:{x:NPCS[4].x,y:NPCS[4].y,label:'Dewi'};
+ if(q===4){const p=pickups.find(p=>p.kind==='kerang'&&!p.got);return p?{x:p.x,y:p.y,label:'Kerang 🐚'}:null;}
+ return {x:LM.puncak.x,y:LM.puncak.y,label:'Puncak Angin'};
+}
+let toast='',toastT=0,dialogue=null,win=false;
+function showToast(s){toast=s;toastT=4;}
+function completeQuest(){
+ const q=QUESTS[questIdx];coins+=q.reward;xp+=40;
+ if(xp>=level*100){xp-=level*100;level++;showToast('⭐ Naik level '+level+'! Quest selesai: '+q.title+' (+'+q.reward+' koin)');}
+ else showToast('✅ Quest selesai: '+q.title+' (+'+q.reward+' koin)');
+ questIdx++;questStep=0;beep(880,.15);setTimeout(()=>beep(1174,.2),140);
+ if(questIdx>=QUESTS.length){win=true;}
+}
+
+// ---------- player / vehicle ----------
+const player={x:1650,y:1400,vx:0,vy:0,dir:1,walk:0,r:16};
+const bike={x:1560,y:1430,dir:1,angle:0};
+let riding=false,started=false,mapOpen=false,muted=false,time=0,dayT=.35,zoom=1;
+let waypoint=null,clickTarget=null;
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true;
+ if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+ if(e.code==='Enter'&&!started)started=true;
+ if(e.code==='KeyM')mapOpen=!mapOpen;
+ if(e.code==='KeyE')interact();
+ if(e.code==='KeyF')toggleBike();
+ if(e.code==='KeyP')muted=!muted;
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+let AC=null;function beep(f,d){if(muted)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+ const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=f;g.gain.value=.06;
+ o.connect(g);g.connect(AC.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.stop(AC.currentTime+d);}catch(e){}}
+function nearestNPC(){let best=null,bd=90;NPCS.forEach(n=>{const d=dist(player,n);if(d<bd){bd=d;best=n;}});return best;}
+function interact(){
+ if(!started){started=true;return;}
+ if(riding){toggleBike();return;}
+ const n=nearestNPC();
+ // quest talk points
+ if(questIdx===0&&questStep===0&&n===NPCS[0]){questStep=1;dialogue={n,text:'Nah, paketnya! Antar ke Pak Darma di Pelabuhan Nelayan, ikuti panah emas ya.'};beep(660,.12);return;}
+ if(questIdx===0&&questStep===1&&n===NPCS[1]){dialogue={n,text:'Terima kasih! Rempah ini untuk bekal melaut malam ini.'};completeQuest();return;}
+ if(questIdx===3&&questStep===0&&n===NPCS[3]){questStep=1;dialogue={n,text:'Kopi sangrai segar untuk Dewi. Hati-hati, masih hangat!'};beep(660,.12);return;}
+ if(questIdx===3&&questStep===1&&n===NPCS[4]){dialogue={n,text:'Wangi sekali! Terima kasih sudah jauh-jauh ke sini.'};completeQuest();return;}
+ if(questIdx===5&&dist(player,LM.puncak)<110){dialogue={n:NPCS[7],text:'Lentera menyala! Festival dimulai — kamu Penjelajah Sejati Nusantara! 🏮'};completeQuest();return;}
+ if(n){dialogue={n,text:n.say};beep(520,.08);}
+}
+function toggleBike(){
+ if(riding){riding=false;player.x=bike.x+34;player.y=bike.y+10;showToast('Turun dari motor. Jalan kaki lagi 🚶');}
+ else if(dist(player,bike)<80){riding=true;showToast('Naik motor! Lebih cepat di jalan raya 🏍️ (F/E untuk turun)');beep(220,.15);}
+ else showToast('Motornya jauh — dekati motor merah dulu 🏍️');
+}
+cv.addEventListener('click',e=>{
+ if(!started){started=true;return;}
+ const mx=e.clientX,my=e.clientY;
+ if(mapOpen){const m=mapRect();if(mx>m.x&&mx<m.x+m.w&&my>m.y&&my<m.y+m.h){
+   waypoint={x:(mx-m.x)/m.w*WORLD.w,y:(my-m.y)/m.h*WORLD.h};showToast('📍 Titik tujuan ditandai di peta');mapOpen=false;}return;}
+ // minimap click opens full map
+ if(mx>W-236&&my<196){mapOpen=true;return;}
+ const cam=camera();clickTarget={x:mx+cam.x,y:my+cam.y};waypoint=clickTarget;
+});
+addEventListener('wheel',e=>{zoom=clamp(zoom+(e.deltaY<0?.1:-.1),.65,1.6);},{passive:true});
+function camera(){return{x:clamp(player.x-W/(2*zoom),0,Math.max(0,WORLD.w-W/zoom)),
+ y:clamp(player.y-H/(2*zoom),0,Math.max(0,WORLD.h-H/zoom))};}
+function mapRect(){let h=Math.min(H*.84,640),w=h*WORLD.w/WORLD.h;if(w>W*.9){w=W*.9;h=w*WORLD.h/WORLD.w;}return{x:(W-w)/2,y:(H-h)/2+14,w,h};}
+
+function blocked(x,y){
+ if(x<30||y<30||x>WORLD.w-30||y>WORLD.h-30)return true;
+ // lake (bridge strip at y 860-940 near x 1180 is walkable land south of lake)
+ const inLake=((x-LAKE.x)/LAKE.rx)**2+((y-LAKE.y)/LAKE.ry)**2<1;
+ if(inLake&&!(Math.abs(y-900)<46&&x>820&&x<1540))return true;
+ // sea bottom-right corner
+ if(y>2420&&x>2300)return true;
+ for(const h of HOUSES)if(Math.abs(x-h.x)<h.w*.42&&Math.abs(y-h.y)<30)return true;
+ return false;
+}
+function onRoad(x,y){
+ for(const r of ROUTES)for(let i=0;i<r.length-1;i++){
+  const a=r[i],b=r[i+1],dx=b.x-a.x,dy=b.y-a.y,L2=dx*dx+dy*dy;
+  let t=L2?((x-a.x)*dx+(y-a.y)*dy)/L2:0;t=clamp(t,0,1);
+  if(Math.hypot(x-(a.x+dx*t),y-(a.y+dy*t))<42)return true;}
+ return false;
+}
+function update(dt){
+ time+=dt;dayT=(dayT+dt/240)%1;
+ NPCS.forEach(n=>{n.x=n.hx+Math.sin(time*.35+n.ph)*26;n.y=n.hy+Math.cos(time*.28+n.ph)*16;});
+ if(toastT>0)toastT-=dt;
+ if(!started||mapOpen)return;
+ let dx=0,dy=0;
+ if(keys.KeyA||keys.ArrowLeft)dx-=1; if(keys.KeyD||keys.ArrowRight)dx+=1;
+ if(keys.KeyW||keys.ArrowUp)dy-=1; if(keys.KeyS||keys.ArrowDown)dy+=1;
+ if(dx||dy)clickTarget=null;
+ else if(clickTarget){const d=Math.hypot(clickTarget.x-player.x,clickTarget.y-player.y);
+  if(d<14)clickTarget=null;else{dx=(clickTarget.x-player.x)/d;dy=(clickTarget.y-player.y)/d;}}
+ const L=Math.hypot(dx,dy);
+ if(L>0){dx/=L;dy/=L;player.dir=dx<0?-1:dx>0?1:player.dir;
+  let sp=riding?340:185; if(keys.ShiftLeft||keys.ShiftRight)sp*=riding?1.35:1.55;
+  if(riding&&onRoad(player.x,player.y))sp*=1.3;
+  if(!riding&&!onRoad(player.x,player.y))sp*=.88;
+  const nx=player.x+dx*sp*dt,ny=player.y+dy*sp*dt;
+  if(!blocked(nx,player.y))player.x=nx;
+  if(!blocked(player.x,ny))player.y=ny;
+  player.walk+=dt*(riding?4:11);
+  if(riding){bike.x=player.x;bike.y=player.y;bike.angle=Math.atan2(dy,dx);}
+  dialogue=null;
+ }
+ // landmark discovery
+ LANDMARKS.forEach(l=>{if(dist(player,l)<150&&!visited.has(l.id)){visited.add(l.id);
+  showToast(l.icon+' Landmark ditemukan: '+l.name+' ('+visited.size+'/'+LANDMARKS.length+')');beep(740,.12);
+  if(questIdx===2&&visited.size>=5)completeQuest();}});
+ // pickups
+ pickups.forEach(p=>{if(!p.got&&dist(player,p)<38){p.got=true;beep(990,.1);
+  if(p.kind==='koin'){coins+=10;showToast('🪙 +10 koin');}
+  if(p.kind==='rempah'){counts.rempah++;showToast('✨ Rempah langka '+counts.rempah+'/5');
+   if(questIdx===1&&counts.rempah>=5)completeQuest();}
+  if(p.kind==='kerang'){counts.kerang++;showToast('🐚 Kerang emas '+counts.kerang+'/3');
+   if(questIdx===4&&counts.kerang>=3)completeQuest();}
+ }});
+ if(waypoint&&dist(player,waypoint)<30)waypoint=null;
+}
+
+// ---------- drawing ----------
+function rr2(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawWorld(cam){
+ ctx.save();ctx.scale(zoom,zoom);ctx.translate(-cam.x,-cam.y);
+ // ground zones
+ ctx.fillStyle='#7fb069';ctx.fillRect(0,0,WORLD.w,WORLD.h);
+ ctx.fillStyle='#a7c957';ctx.fillRect(0,0,1500,1200);            // hutan barat-laut
+ ctx.fillStyle='#f2e8a2';ctx.fillRect(2300,1750,1300,850);        // pantai
+ ctx.fillStyle='#2a9d8f';ctx.fillRect(2300,2420,1300,180);        // laut
+ ctx.fillStyle='#8ecae6';ctx.beginPath();ctx.ellipse(LAKE.x,LAKE.y,LAKE.rx,LAKE.ry,0,0,7);ctx.fill();
+ ctx.fillStyle='#caf0f8';ctx.beginPath();ctx.ellipse(LAKE.x-60,LAKE.y-40,LAKE.rx*.55,LAKE.ry*.5,0,0,7);ctx.fill();
+ // sawah terraces
+ for(let i=0;i<6;i++){ctx.fillStyle=i%2?'#dde56a':'#b7d94e';
+  ctx.beginPath();ctx.ellipse(520,1650,360-i*48,250-i*34,0,0,7);ctx.fill();}
+ // mountain
+ ctx.fillStyle='#8d99ae';ctx.beginPath();ctx.moveTo(2750,90);ctx.lineTo(3050,560);ctx.lineTo(2450,560);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#edf2f4';ctx.beginPath();ctx.moveTo(2750,90);ctx.lineTo(2845,245);ctx.lineTo(2655,245);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#6a7a8c';ctx.beginPath();ctx.moveTo(3050,420);ctx.lineTo(3250,700);ctx.lineTo(2850,700);ctx.closePath();ctx.fill();
+ // coffee rows
+ ctx.strokeStyle='rgba(90,60,30,.45)';ctx.lineWidth=7;
+ for(let i=0;i<7;i++){ctx.beginPath();ctx.moveTo(2220,520+i*46);ctx.quadraticCurveTo(2450,470+i*46,2680,540+i*46);ctx.stroke();}
+ // routes / roads
+ ROUTES.forEach(r=>{ctx.strokeStyle='#e8d5a3';ctx.lineWidth=52;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();r.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=4;ctx.setLineDash([26,30]);
+  ctx.beginPath();r.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();ctx.setLineDash([]);});
+ // bamboo bridge over lake outlet
+ ctx.fillStyle='#c9a86a';ctx.fillRect(860,872,640,56);
+ ctx.strokeStyle='#8a6d3b';ctx.lineWidth=4;for(let x=880;x<1500;x+=44){ctx.beginPath();ctx.moveTo(x,872);ctx.lineTo(x,928);ctx.stroke();}
+ // flowers, rocks, trees
+ FLOWERS.forEach(f=>{ctx.fillStyle=f.c;ctx.beginPath();ctx.arc(f.x,f.y,4,0,7);ctx.fill();});
+ ROCKS.forEach(r=>{ctx.fillStyle='#9aa5b1';ctx.beginPath();ctx.ellipse(r.x,r.y,20*r.s,13*r.s,0,0,7);ctx.fill();});
+ TREES.forEach(t=>{if(t.x<cam.x-80||t.x>cam.x+W/zoom+80||t.y<cam.y-80||t.y>cam.y+H/zoom+80)return;
+  ctx.fillStyle='rgba(0,0,0,.16)';ctx.beginPath();ctx.ellipse(t.x+8,t.y+12,22*t.s,9*t.s,0,0,7);ctx.fill();
+  ctx.fillStyle='#7a4a21';ctx.fillRect(t.x-4,t.y,8,20*t.s);
+  if(t.palm){ctx.strokeStyle='#2d9d5f';ctx.lineWidth=6;for(let i=0;i<6;i++){const a=i/6*6.28;
+   ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.quadraticCurveTo(t.x+Math.cos(a)*34*t.s,t.y+Math.sin(a)*20*t.s-14,t.x+Math.cos(a)*52*t.s,t.y+Math.sin(a)*30*t.s+8);ctx.stroke();}}
+  else{ctx.fillStyle='#2d6a4f';ctx.beginPath();ctx.arc(t.x,t.y-16*t.s,27*t.s,0,7);ctx.fill();
+   ctx.fillStyle='#40916c';ctx.beginPath();ctx.arc(t.x-11*t.s,t.y-27*t.s,18*t.s,0,7);ctx.fill();}});
+ // waterfall
+ ctx.fillStyle='#caf0f8';ctx.fillRect(622,300,56,250);
+ ctx.strokeStyle='#ffffff';ctx.lineWidth=4;for(let i=0;i<5;i++){ctx.beginPath();ctx.moveTo(632+i*11,310);ctx.lineTo(632+i*11,540);ctx.stroke();}
+ ctx.fillStyle='rgba(255,255,255,.8)';ctx.beginPath();ctx.ellipse(650,562,86,26,0,0,7);ctx.fill();
+ // houses
+ HOUSES.forEach(h=>{ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(h.x-h.w/2+6,h.y-8,h.w,44);
+  ctx.fillStyle='#fff3d6';ctx.fillRect(h.x-h.w/2,h.y-26,h.w,52);
+  ctx.fillStyle=h.c;ctx.beginPath();ctx.moveTo(h.x-h.w/2-10,h.y-24);ctx.lineTo(h.x,h.y-62);ctx.lineTo(h.x+h.w/2+10,h.y-24);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#6b4226';ctx.fillRect(h.x-9,h.y-4,18,30);ctx.fillStyle='#ffe08a';ctx.fillRect(h.x-h.w/2+10,h.y-14,14,14);ctx.fillRect(h.x+h.w/2-24,h.y-14,14,14);});
+ // market stalls
+ for(let i=0;i<6;i++){const x=1480+i*68,y=1150+(i%2)*26;
+  ctx.fillStyle='#fff3d6';ctx.fillRect(x-26,y,52,34);
+  ctx.fillStyle=['#e76f51','#f4a261','#2a9d8f'][i%3];ctx.beginPath();ctx.moveTo(x-32,y);ctx.lineTo(x,y-30);ctx.lineTo(x+32,y);ctx.closePath();ctx.fill();
+  ctx.font='17px system-ui';ctx.textAlign='center';ctx.fillText(['🍌','🌶️','🥥','🍍','🧄','🍊'][i],x,y+25);}
+ // lighthouse + pier + boats
+ ctx.fillStyle='#c9a86a';ctx.fillRect(2820,2140,300,26);
+ [[2880,2220],[3020,2260],[3150,2200]].forEach(b=>{ctx.fillStyle='#9c6644';
+  ctx.beginPath();ctx.moveTo(b[0]-44,b[1]);ctx.lineTo(b[0]+44,b[1]);ctx.lineTo(b[0]+26,b[1]+22);ctx.lineTo(b[0]-26,b[1]+22);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#ffffff';ctx.beginPath();ctx.moveTo(b[0],b[1]-58);ctx.lineTo(b[0],b[1]-4);ctx.lineTo(b[0]+34,b[1]-4);ctx.closePath();ctx.fill();});
+ ctx.fillStyle='#ffffff';ctx.fillRect(3276,2070,48,150);
+ ctx.fillStyle='#e63946';ctx.fillRect(3276,2106,48,30);ctx.fillRect(3276,2166,48,30);
+ ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(3300,2052,20,0,7);ctx.fill();
+ // festival lantern at peak
+ ctx.font='44px system-ui';ctx.textAlign='center';ctx.fillText(win?'🏮✨':'🏮',2750,300);
+ // landmark signs
+ ctx.font='bold 19px system-ui';
+ LANDMARKS.forEach(l=>{const label=l.icon+' '+l.name,tw=ctx.measureText(label).width+22;
+  ctx.fillStyle='rgba(23,48,28,.86)';rr2(l.x-tw/2,l.y-96,tw,32,9);ctx.fill();
+  ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText(label,l.x,l.y-74);
+  ctx.fillStyle=l.c;ctx.beginPath();ctx.arc(l.x,l.y,11,0,7);ctx.fill();
+  ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();});
+ // pickups
+ pickups.forEach(p=>{if(p.got)return;const bob=Math.sin(time*3+p.x)*5;
+  ctx.fillStyle='rgba(255,209,102,.35)';ctx.beginPath();ctx.arc(p.x,p.y+bob,24+Math.sin(time*4)*4,0,7);ctx.fill();
+  ctx.font='26px system-ui';ctx.textAlign='center';ctx.fillText(p.icon,p.x,p.y+9+bob);});
+ // waypoint + objective marker
+ const obj=objective();
+ if(waypoint){ctx.font='30px system-ui';ctx.fillText('📍',waypoint.x,waypoint.y-8+Math.sin(time*4)*4);}
+ if(obj&&started){ctx.fillStyle='#ffd166';ctx.strokeStyle='#b7791f';ctx.lineWidth=2;
+  const y=obj.y-118+Math.sin(time*3.4)*7;ctx.beginPath();
+  ctx.moveTo(obj.x,y+20);ctx.lineTo(obj.x-14,y-4);ctx.lineTo(obj.x+14,y-4);ctx.closePath();ctx.fill();ctx.stroke();}
+ // NPCs
+ NPCS.forEach(n=>drawPerson(n.x,n.y,n.c,n.name,1,Math.sin(time*2+n.ph)*2));
+ // bike (parked) / player
+ if(!riding)drawBike(bike.x,bike.y,bike.angle);
+ drawPlayer();
+ ctx.restore();
+ // day tint
+ const night=Math.max(0,Math.sin((dayT-.72)*6.28))*.28;
+ if(night>0){ctx.fillStyle='rgba(20,24,70,'+night+')';ctx.fillRect(0,0,W,H);}
+}
+function drawPerson(x,y,c,name,dir,bob){
+ ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();ctx.ellipse(x,y+22,17,7,0,0,7);ctx.fill();
+ ctx.fillStyle='#34495e';ctx.fillRect(x-11,y+6,9,17);ctx.fillRect(x+3,y+6,9,17);
+ ctx.fillStyle=c;rr2(x-15,y-20+bob*.3,30,32,10);ctx.fill();
+ ctx.fillStyle='#f2c29b';ctx.beginPath();ctx.arc(x,y-31+bob*.3,13,0,7);ctx.fill();
+ ctx.fillStyle='#3b2a1a';ctx.beginPath();ctx.arc(x,y-36+bob*.3,13,Math.PI,0);ctx.fill();
+ ctx.font='bold 14px system-ui';ctx.textAlign='center';
+ const tw=ctx.measureText(name).width+14;ctx.fillStyle='rgba(0,0,0,.55)';rr2(x-tw/2,y-66,tw,21,7);ctx.fill();
+ ctx.fillStyle='#fff';ctx.fillText(name,x,y-51);
+}
+function drawBike(x,y,angle){
+ ctx.save();ctx.translate(x,y);ctx.rotate(angle||0);
+ ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(0,14,38,9,0,0,7);ctx.fill();
+ ctx.fillStyle='#222';ctx.beginPath();ctx.arc(-26,8,12,0,7);ctx.arc(28,8,12,0,7);ctx.fill();
+ ctx.fillStyle='#d90429';rr2(-30,-12,62,20,9);ctx.fill();
+ ctx.fillStyle='#333';rr2(-16,-19,30,10,5);ctx.fill();
+ ctx.strokeStyle='#555';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(24,-8);ctx.lineTo(34,-24);ctx.stroke();
+ ctx.restore();
+ ctx.font='16px system-ui';ctx.textAlign='center';ctx.fillText('🏍️',x,y-34);
+}
+function drawPlayer(){
+ const bob=Math.abs(Math.sin(player.walk))*4;
+ if(riding){drawBike(player.x,player.y+8,bike.angle);
+  ctx.fillStyle='#2a9d8f';rr2(player.x-14,player.y-38,28,34,10);ctx.fill();
+  ctx.fillStyle='#f2c29b';ctx.beginPath();ctx.arc(player.x,player.y-49,13,0,7);ctx.fill();
+  ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(player.x,player.y-52,14,Math.PI,0);ctx.fill();}
+ else{ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();ctx.ellipse(player.x,player.y+23,17,7,0,0,7);ctx.fill();
+  const leg=Math.sin(player.walk)*8;
+  ctx.fillStyle='#1d3557';ctx.fillRect(player.x-11,player.y+5,9,18+leg*.4);ctx.fillRect(player.x+3,player.y+5,9,18-leg*.4);
+  ctx.fillStyle='#2a9d8f';rr2(player.x-16,player.y-21-bob,32,33,10);ctx.fill();
+  ctx.fillStyle='#f4a261';rr2(player.x-10-player.dir*4,player.y-17-bob,20,24,6);ctx.fill(); // backpack
+  ctx.fillStyle='#f2c29b';ctx.beginPath();ctx.arc(player.x,player.y-32-bob,13,0,7);ctx.fill();
+  ctx.fillStyle='#e9c46a';ctx.beginPath();ctx.ellipse(player.x,player.y-40-bob,21,7,0,0,7);ctx.fill(); // straw hat
+  ctx.fillStyle='#d9a441';ctx.beginPath();ctx.arc(player.x,player.y-42-bob,11,Math.PI,0);ctx.fill();}
+ ctx.font='bold 15px system-ui';ctx.textAlign='center';
+ ctx.fillStyle='rgba(0,0,0,.6)';rr2(player.x-42,player.y-84,84,22,8);ctx.fill();
+ ctx.fillStyle='#ffd166';ctx.fillText('⭐ Kamu',player.x,player.y-68);
+}
+function drawMinimap(){
+ const w=216,h=156,x=W-w-16,y=16;
+ ctx.fillStyle='rgba(16,38,24,.88)';rr2(x-6,y-6,w+12,h+34,12);ctx.fill();
+ ctx.save();ctx.beginPath();rr2(x,y,w,h,8);ctx.clip();
+ ctx.fillStyle='#7fb069';ctx.fillRect(x,y,w,h);
+ ctx.fillStyle='#f2e8a2';ctx.fillRect(x+w*.64,y+h*.67,w*.36,h*.33);
+ ctx.fillStyle='#8ecae6';ctx.beginPath();ctx.ellipse(x+LAKE.x/WORLD.w*w,y+LAKE.y/WORLD.h*h,20,11,0,0,7);ctx.fill();
+ ctx.strokeStyle='#e8d5a3';ctx.lineWidth=3;ROUTES.forEach(r=>{ctx.beginPath();
+  r.forEach((p,i)=>{const px=x+p.x/WORLD.w*w,py=y+p.y/WORLD.h*h;i?ctx.lineTo(px,py):ctx.moveTo(px,py);});ctx.stroke();});
+ LANDMARKS.forEach(l=>{ctx.fillStyle=visited.has(l.id)?l.c:'#cccccc';
+  ctx.beginPath();ctx.arc(x+l.x/WORLD.w*w,y+l.y/WORLD.h*h,4.5,0,7);ctx.fill();});
+ const obj=objective();
+ if(obj){ctx.font='15px system-ui';ctx.textAlign='center';ctx.fillText('⭐',x+obj.x/WORLD.w*w,y+obj.y/WORLD.h*h+5);}
+ ctx.fillStyle='#fff';ctx.strokeStyle='#e63946';ctx.lineWidth=2.5;
+ ctx.beginPath();ctx.arc(x+player.x/WORLD.w*w,y+player.y/WORLD.h*h,6,0,7);ctx.fill();ctx.stroke();
+ ctx.restore();
+ ctx.fillStyle='#fff';ctx.font='bold 13px system-ui';ctx.textAlign='left';
+ ctx.fillText('🗺️ PETA KAMPUNG  (M / klik)',x,y+h+20);
+}
+function drawFullMap(){
+ ctx.fillStyle='rgba(8,20,14,.72)';ctx.fillRect(0,0,W,H);
+ const m=mapRect();
+ ctx.fillStyle='#7fb069';rr2(m.x,m.y,m.w,m.h,16);ctx.fill();
+ ctx.save();ctx.beginPath();rr2(m.x,m.y,m.w,m.h,16);ctx.clip();
+ const sx=v=>m.x+v/WORLD.w*m.w, sy=v=>m.y+v/WORLD.h*m.h;
+ ctx.fillStyle='#a7c957';ctx.fillRect(m.x,m.y,m.w*.42,m.h*.46);
+ ctx.fillStyle='#f2e8a2';ctx.fillRect(sx(2300),sy(1750),m.w*.36,m.h*.33);
+ ctx.fillStyle='#2a9d8f';ctx.fillRect(sx(2300),sy(2420),m.w*.36,m.h*.07);
+ ctx.fillStyle='#8ecae6';ctx.beginPath();ctx.ellipse(sx(LAKE.x),sy(LAKE.y),LAKE.rx/WORLD.w*m.w,LAKE.ry/WORLD.h*m.h,0,0,7);ctx.fill();
+ ctx.fillStyle='#8d99ae';ctx.beginPath();ctx.moveTo(sx(2750),sy(90));ctx.lineTo(sx(3050),sy(560));ctx.lineTo(sx(2450),sy(560));ctx.closePath();ctx.fill();
+ ctx.strokeStyle='#e8d5a3';ctx.lineWidth=7;ctx.lineCap='round';ROUTES.forEach(r=>{ctx.beginPath();
+  r.forEach((p,i)=>i?ctx.lineTo(sx(p.x),sy(p.y)):ctx.moveTo(sx(p.x),sy(p.y)));ctx.stroke();});
+ LANDMARKS.forEach(l=>{ctx.font='21px system-ui';ctx.textAlign='center';ctx.fillText(l.icon,sx(l.x),sy(l.y));
+  ctx.font='bold 13px system-ui';ctx.fillStyle='#17301c';ctx.fillText(l.name,clamp(sx(l.x),m.x+62,m.x+m.w-62),sy(l.y)+18);});
+ const obj=objective();if(obj){ctx.font='24px system-ui';ctx.fillText('⭐',sx(obj.x),sy(obj.y)-16);}
+ if(waypoint){ctx.font='22px system-ui';ctx.fillText('📍',sx(waypoint.x),sy(waypoint.y));}
+ ctx.fillStyle='#fff';ctx.strokeStyle='#e63946';ctx.lineWidth=3;
+ ctx.beginPath();ctx.arc(sx(player.x),sy(player.y),9,0,7);ctx.fill();ctx.stroke();
+ ctx.font='bold 13px system-ui';ctx.fillStyle='#e63946';ctx.fillText('KAMU',sx(player.x),sy(player.y)-16);
+ ctx.restore();
+ ctx.fillStyle='#fff';ctx.font='bold 22px system-ui';ctx.textAlign='center';
+ ctx.fillText('🗺️ PETA KAMPUNG TERBUKA — klik untuk tandai tujuan · M untuk tutup',W/2,Math.max(30,m.y-14));
+}
+function drawHUD(){
+ // title + stats
+ ctx.fillStyle='rgba(16,38,24,.88)';rr2(14,14,330,64,12);ctx.fill();
+ ctx.fillStyle='#ffd166';ctx.font='bold 20px system-ui';ctx.textAlign='left';
+ ctx.fillText('🌏 Nusantara Wanderer',28,42);
+ ctx.fillStyle='#fff';ctx.font='15px system-ui';
+ ctx.fillText('⭐ Level '+level+'   🪙 '+coins+' koin   📍 '+visited.size+'/'+LANDMARKS.length+' landmark',28,66);
+ // quest tracker
+ ctx.fillStyle='rgba(16,38,24,.88)';rr2(14,88,392,86,12);ctx.fill();
+ ctx.fillStyle='#90e0a8';ctx.font='bold 14px system-ui';ctx.fillText('📜 QUEST '+(Math.min(questIdx+1,QUESTS.length))+'/'+QUESTS.length,28,112);
+ ctx.fillStyle='#fff';ctx.font='bold 18px system-ui';
+ ctx.fillText(win?'🏮 Festival Lentera — TAMAT!':QUESTS[questIdx].title,28,136);
+ ctx.font='14px system-ui';ctx.fillStyle='#d8f3dc';
+ const desc=win?'Kamu Penjelajah Sejati. Terus jelajahi kampung!':QUESTS[questIdx].desc;
+ wrapText(desc,28,156,364,17);
+ // compass to objective
+ const obj=objective();
+ if(obj&&started){const d=Math.round(dist(player,obj)/10),a=Math.atan2(obj.y-player.y,obj.x-player.x);
+  ctx.save();ctx.translate(W/2,40);ctx.fillStyle='rgba(16,38,24,.88)';rr2(-150,-26,300,52,26);ctx.fill();
+  ctx.translate(-112,0);ctx.rotate(a);ctx.fillStyle='#ffd166';ctx.beginPath();ctx.moveTo(20,0);ctx.lineTo(-8,-10);ctx.lineTo(-8,10);ctx.closePath();ctx.fill();ctx.restore();
+  ctx.fillStyle='#fff';ctx.font='bold 15px system-ui';ctx.textAlign='center';
+  ctx.fillText('⭐ '+obj.label+' · '+d+' m',W/2+24,46);}
+ // controls
+ ctx.fillStyle='rgba(16,38,24,.82)';rr2(14,H-46,Math.min(760,W-28),34,10);ctx.fill();
+ ctx.fillStyle='#fff';ctx.font='14px system-ui';ctx.textAlign='left';
+ ctx.fillText('WASD/←↑↓→ jalan · klik tanah: jalan ke sana · E ngobrol/ambil · F naik/turun motor 🏍️ · SHIFT lari · M peta · roda mouse zoom',26,H-24);
+ // interact prompt
+ const n=nearestNPC();
+ let prompt='';
+ if(riding)prompt='F / E — turun dari motor';
+ else if(dist(player,bike)<80)prompt='F — naik motor 🏍️';
+ else if(n)prompt='E — ngobrol dengan '+n.name+' ('+n.role+')';
+ else if(questIdx===5&&dist(player,LM.puncak)<110)prompt='E — nyalakan lentera festival 🏮';
+ if(prompt&&started){ctx.font='bold 16px system-ui';const tw=ctx.measureText(prompt).width+34;
+  ctx.fillStyle='rgba(255,209,102,.95)';rr2(W/2-tw/2,H-96,tw,38,12);ctx.fill();
+  ctx.fillStyle='#17301c';ctx.textAlign='center';ctx.fillText(prompt,W/2,H-71);}
+ if(dialogue&&started){ctx.fillStyle='rgba(255,253,240,.97)';rr2(W/2-330,H-168,660,62,14);ctx.fill();
+  ctx.strokeStyle=dialogue.n.c;ctx.lineWidth=4;rr2(W/2-330,H-168,660,62,14);ctx.stroke();
+  ctx.fillStyle='#17301c';ctx.font='bold 16px system-ui';ctx.textAlign='left';
+  ctx.fillText(dialogue.n.name+' · '+dialogue.n.role,W/2-312,H-142);
+  ctx.font='15px system-ui';wrapText(dialogue.text,W/2-312,H-120,624,18);}
+ if(toastT>0){ctx.font='bold 17px system-ui';const tw=ctx.measureText(toast).width+40;
+  ctx.fillStyle='rgba(23,48,28,.94)';rr2(W/2-tw/2,104,tw,40,12);ctx.fill();
+  ctx.fillStyle='#ffd166';ctx.textAlign='center';ctx.fillText(toast,W/2,130);}
+ if(win){ctx.font='bold 30px system-ui';ctx.textAlign='center';
+  ctx.fillStyle='rgba(23,48,28,.9)';rr2(W/2-360,150,720,58,16);ctx.fill();
+  ctx.fillStyle='#ffd166';ctx.fillText('🏮 FESTIVAL LENTERA MENYALA — KAMU MENANG! 🏮',W/2,188);}
+}
+function wrapText(s,x,y,maxW,lh){const words=s.split(' ');let line='';
+ for(const w of words){if(ctx.measureText(line+w).width>maxW){ctx.fillText(line,x,y);y+=lh;line='';}line+=w+' ';}
+ ctx.fillText(line,x,y);}
+function drawStart(){
+ ctx.fillStyle='rgba(10,26,16,.58)';ctx.fillRect(0,0,W,H);
+ ctx.textAlign='center';
+ ctx.fillStyle='#ffd166';ctx.font='bold 54px system-ui';
+ ctx.fillText('🌏 NUSANTARA WANDERER',W/2,H/2-96);
+ ctx.fillStyle='#fff';ctx.font='bold 24px system-ui';
+ ctx.fillText('Jelajah Kampung Terbuka — jalan kaki, naik motor, selesaikan 6 quest!',W/2,H/2-56);
+ ctx.font='18px system-ui';ctx.fillStyle='#d8f3dc';
+ ctx.fillText('9 landmark · peta & rute · pasar, sawah, air terjun, pelabuhan, mercusuar, puncak',W/2,H/2-22);
+ ctx.fillStyle='#ffd166';rr2(W/2-190,H/2+6,380,56,16);ctx.fill();
+ ctx.fillStyle='#17301c';ctx.font='bold 24px system-ui';ctx.fillText('▶  MULAI MENJELAJAH  (Enter)',W/2,H/2+43);
+ ctx.fillStyle='#fff';ctx.font='15px system-ui';
+ ctx.fillText('WASD jalan · klik untuk jalan · E ngobrol · F motor · M peta · SHIFT lari',W/2,H/2+92);
+}
+function frame(ts){
+ requestAnimationFrame(frame);
+ const dt=Math.min(.05,(ts-(frame.last||ts))/1000);frame.last=ts;
+ update(dt);
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+ drawWorld(camera());
+ drawMinimap();drawHUD();
+ if(mapOpen)drawFullMap();
+ if(!started)drawStart();
+}
+// ---------- screenshot staging ----------
+const shot=new URLSearchParams(location.search).get('shot');
+if(shot){
+ started=true;
+ if(shot==='cover'){player.x=1630;player.y=1310;bike.x=1520;bike.y=1350;dialogue={n:NPCS[0],text:'Selamat datang di Pasar Pagi! Antar paket ini ke pelabuhan, ya.'};}
+ if(shot==='map'){player.x=1650;player.y=1400;visited=new Set(['pasar','sawah','jembatan','terjun']);questIdx=2;mapOpen=true;}
+ if(shot==='quest'){player.x=790;player.y=590;questIdx=1;counts.rempah=2;
+  pickups.filter(p=>p.kind==='rempah').slice(0,2).forEach(p=>p.got=true);
+  visited=new Set(['pasar','jembatan','terjun']);showToast('✨ Rempah langka 2/5 — Air Terjun Pelangi ditemukan!');}
+ if(shot==='vehicle'){player.x=2380;player.y=1780;riding=true;bike.x=player.x;bike.y=player.y;bike.angle=.55;
+  questIdx=3;questStep=1;visited=new Set(['pasar','kopi','pelabuhan','sawah','jembatan']);
+  showToast('🏍️ Mengantar kopi ke Mercusuar Tanjung');}
+}
+requestAnimationFrame(frame);
+</script></body></html>
